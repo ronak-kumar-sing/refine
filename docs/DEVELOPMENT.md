@@ -87,10 +87,10 @@ npm run site:build   # outputs website/dist
 
 ### Deploying on Vercel (recommended)
 
-1. Go to [vercel.com/new](https://vercel.com/new), import `ronak-kumar-sing/refine`, and click **Deploy**. Leave **Root Directory** as the repository root.
-2. That's it. [`vercel.json`](../vercel.json) tells Vercel to install and build `website/`, serve `website/dist`, add security headers (a strict CSP, `nosniff`, referrer and permissions policies), and cache hashed assets for a year.
+1. Go to [vercel.com/new](https://vercel.com/new), import `ronak-kumar-sing/refine`, and click **Deploy**. Set **Root Directory** to `website`.
+2. That's it. [`website/vercel.json`](../website/vercel.json) tells Vercel to install and build the site, serve `dist`, add security headers (a strict CSP, `nosniff`, referrer and permissions policies), and cache hashed assets for a year.
 
-After that, pushes to `main` deploy to production and pull requests get preview deployments. The `ignoreCommand` skips a build when `website/` and `vercel.json` are unchanged since the last deployment of that branch.
+After that, pushes to `main` deploy to production and pull requests get preview deployments. The `ignoreCommand` skips a build when `website/` is unchanged since the last deployment of that branch.
 
 ### GitHub Pages (alternative)
 

@@ -142,9 +142,9 @@ npm run test:e2e
 
 ### Deploying the website
 
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fronak-kumar-sing%2Frefine)
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fronak-kumar-sing%2Frefine%2Ftree%2Fmain%2Fwebsite)
 
-Import the repository on [vercel.com/new](https://vercel.com/new) and keep the default settings. [`vercel.json`](vercel.json) already sets the build command, output folder, and security headers. After that, pushes to `main` deploy to production and pull requests get preview URLs whenever `website/` or `vercel.json` changed.
+Import the repository on [vercel.com/new](https://vercel.com/new) and set **Root Directory** to `website`. [`website/vercel.json`](website/vercel.json) sets the build command, output folder, and security headers. After that, pushes to `main` deploy to production and pull requests get preview URLs whenever `website/` changed.
 
 Read [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for the architecture, message flow, and how to add a provider.
 

@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Browser tests that load the extension into Chromium, run in CI and before a release.
 - A model name field for custom endpoints (Ollama and LM Studio need one).
 - Creative in the context menu.
-- Vercel deployment for the website (`vercel.json`): zero-config import, security headers, long-term asset caching, and skipped builds for non-website commits.
+- Vercel deployment for the website (`website/vercel.json`): security headers, long-term asset caching, and skipped builds for non-website commits.
 
 ### Changed
 - The GitHub Pages workflow now runs only when started manually, as an alternative to Vercel.
@@ -28,7 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Buttons were missing from revealed and plaintext-only fields, did not follow scrolling containers, and stayed after their field was removed.
 - The disabled-shortcut setting did not cover the Chrome command; hover-only mode hid the button before it could be clicked.
 - Failed saves were reported as successful, imports did not reach open tabs, and the popup footer had a wrong version and dead links.
-- The website's privacy section was unreadable in light mode, its download link led to an empty page, and Vercel skipped the production build.
+- The website's privacy section was unreadable in light mode, its download link led to an empty page, and Vercel skipped the production build and then could not install the site.
 - `npm test` failed in CI on Node 22, which treats `node --test test/` as a file path. It now uses a glob.
 - Errors re-thrown in `catch` blocks keep the original error as `cause` (required by ESLint 10's `preserve-caught-error`).
 
