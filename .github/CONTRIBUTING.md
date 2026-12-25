@@ -12,7 +12,7 @@ By participating you agree to follow our [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Development setup
 
-Requirements: Chrome (or another Chromium browser) and Node.js 20+.
+Requirements: Chrome (or another Chromium browser) and Node.js 22+.
 
 ```bash
 git clone https://github.com/<your-username>/refine.git
@@ -31,9 +31,10 @@ See [docs/DEVELOPMENT.md](../docs/DEVELOPMENT.md) for the architecture and debug
 3. Run the full check before pushing:
    ```bash
    npm run check   # eslint, prettier, manifest + secret validation, unit tests
+   npm run test:e2e   # browser tests (run `npx playwright install chromium` once)
    ```
    `npm run lint:fix` and `npm run format` fix most issues automatically.
-4. Add or update tests in `test/` when you change logic in `utils/`.
+4. Add or update tests: `test/` for logic in `utils/`, `test/e2e/` for behaviour in the page or popup.
 5. Test manually in the browser. At minimum:
    - the ✨ icon appears in an `<input>`, a `<textarea>`, and a `contenteditable` editor
    - refining via icon, keyboard shortcut, context menu, and Quick Refine
