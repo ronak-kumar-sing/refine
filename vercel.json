@@ -1,8 +1,8 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
-  "installCommand": "cd website && ls -la && npm -v && npm ci --loglevel verbose",
-  "buildCommand": "cd website && npm run build",
+  "installCommand": "pwd && ls -a . .. && npm ci",
+  "buildCommand": "npm run build",
   "outputDirectory": "website/dist",
   "ignoreCommand": "[ -n \"$VERCEL_GIT_PREVIOUS_SHA\" ] && git diff --quiet \"$VERCEL_GIT_PREVIOUS_SHA\" HEAD -- website/ vercel.json || exit 1",
   "headers": [
