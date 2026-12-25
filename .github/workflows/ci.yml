@@ -25,6 +25,9 @@ jobs:
       - run: npm run format:check
       - run: npm run validate
       - run: npm test
+      - run: npx playwright install --with-deps chromium
+      - name: Browser tests (loads the extension in Chromium)
+        run: npm run test:e2e
       - run: npm run package
 
       - name: Build website
