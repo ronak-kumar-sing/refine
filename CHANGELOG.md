@@ -115,6 +115,3 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - All API calls use HTTPS
 - API keys never exposed in console or page context
 - Input validation and sanitization
-
-[Unreleased]: https://github.com/ronak-kumar-sing/refine/compare/v1.1.0...HEAD
-[1.1.0]: https://github.com/ronak-kumar-sing/refine/releases/tag/v1.1.0
