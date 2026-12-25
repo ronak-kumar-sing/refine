@@ -3,8 +3,10 @@
 /*
  * Design tokens. Colours are CSS variables so light/dark mode and the always-dark
  * privacy band can swap them without `dark:` variants on every element.
+ * `inline` makes utilities read each variable where it is used, so a section that
+ * redefines it (.theme-dark below) actually changes colour.
  */
-@theme {
+@theme inline {
   --color-bg: var(--bg);
   --color-surface: var(--surface);
   --color-surface-2: var(--surface-2);
@@ -12,10 +14,13 @@
   --color-ink-2: var(--ink-2);
   --color-muted: var(--muted);
   --color-line: var(--line);
-  --color-accent: #6366f1;
-  --color-accent-2: #8b5cf6;
   --color-accent-ink: var(--accent-ink);
   --color-accent-soft: var(--accent-soft);
+}
+
+@theme {
+  --color-accent: #6366f1;
+  --color-accent-2: #8b5cf6;
   --color-success: #0f9d74;
 
   --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
