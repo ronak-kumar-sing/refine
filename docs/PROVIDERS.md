@@ -4,7 +4,7 @@ AI Text Refiner does not ship with an API key. Choose a provider in the popup, p
 
 Keys are stored per provider, so you can switch between providers without re-entering them. A provider without its own key is never sent another provider's.
 
-If a saved model is retired, the extension moves you to that provider's default.
+If a saved model is no longer offered, the extension moves you to its replacement, or to that provider's default.
 
 ## How the output stays natural
 

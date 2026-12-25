@@ -40,7 +40,7 @@ The extension is a standard Manifest V3 extension with three runtime contexts:
 
 ## Settings
 
-Settings live in `chrome.storage.sync`. `DEFAULT_SETTINGS` in [`utils/storage.js`](../utils/storage.js) is the source of truth, and `validateSettings()` sanitises everything on save. API keys are stored per provider in `apiKeys`. `apiKey` mirrors the active provider's key for backwards compatibility. Read keys with `apiKeysByProvider()` so one provider's key never reaches another. A saved model that is no longer in `utils/models.js` is replaced by the provider's default.
+Settings live in `chrome.storage.sync`. `DEFAULT_SETTINGS` in [`utils/storage.js`](../utils/storage.js) is the source of truth, and `validateSettings()` sanitises everything on save. API keys are stored per provider in `apiKeys`. `apiKey` mirrors the active provider's key for backwards compatibility. Read keys with `apiKeysByProvider()` so one provider's key never reaches another. A saved model that is no longer in `utils/models.js` is mapped through `currentModel()`.
 
 ## Adding a provider
 

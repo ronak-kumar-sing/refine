@@ -33,12 +33,20 @@ export const MODEL_OPTIONS = {
 
 export const defaultModel = (provider) => MODEL_OPTIONS[provider]?.[0].value ?? '';
 
+// Low-cost models offered before, so that nobody is moved to a pricier one without choosing it
+const REPLACEMENTS = {
+  'gemini-3.8-flash-lite': 'gemini-3.5-flash-lite',
+  'claude-3-haiku-20240307': 'claude-haiku-5-5',
+  'openai/gpt-4o-mini': 'openai/gpt-6-luna',
+};
+
 /**
- * A saved model id, or the provider's default if that model is no longer offered
+ * A saved model id, or its replacement or the provider's default if it is no longer offered
  * (for example because it was retired). Providers without a list keep any id.
  */
 export function currentModel(provider, model) {
   const options = MODEL_OPTIONS[provider];
-  if (!options || options.some((option) => option.value === model)) return model;
-  return defaultModel(provider);
+  if (!options) return model;
+  const wanted = REPLACEMENTS[model] ?? model;
+  return options.some((option) => option.value === wanted) ? wanted : defaultModel(provider);
 }
