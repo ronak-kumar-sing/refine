@@ -1,5 +1,6 @@
 export const REPO_URL = 'https://github.com/ronak-kumar-sing/refine';
-export const RELEASE_URL = `${REPO_URL}/releases/latest`;
+// No release has been published yet, so this is the source zip of the main branch
+export const DOWNLOAD_URL = `${REPO_URL}/archive/refs/heads/main.zip`;
 
 /** Demo scenarios. Outputs are pre-written samples; the demo makes no network requests. */
 export const SCENARIOS = {
@@ -88,14 +89,14 @@ export const AI_TELLS = [
 
 export const PROVIDERS = [
   { name: 'OpenRouter', detail: 'Claude Opus 5.5 · GPT-5.6 · Llama 4 · DeepSeek', tag: 'One key, every model' },
-  { name: 'Google Gemini', detail: 'Flash · Flash-Lite · Pro', tag: 'Free tier' },
-  { name: 'OpenAI', detail: 'GPT-4o · GPT-4o mini' },
-  { name: 'Anthropic Claude', detail: 'Direct API access' },
+  { name: 'Google Gemini', detail: 'Flash · Flash-Lite', tag: 'Free tier' },
+  { name: 'OpenAI', detail: 'GPT-6 Luna · GPT-5.6 Terra' },
+  { name: 'Anthropic Claude', detail: 'Sonnet · Opus · Haiku' },
   { name: 'ExperientialLabs', detail: 'OpenAI-compatible API' },
   { name: 'Custom endpoint', detail: 'Ollama · LM Studio · vLLM', tag: 'Runs locally', quiet: true },
 ];
 
-export const SITES = ['Gmail', 'Slack', 'LinkedIn', 'X', 'Notion', 'GitHub', 'Jira', 'Outlook'];
+export const USES = ['Email', 'Team chat', 'Comments', 'Social posts', 'Bug reports', 'Reviews', 'Forms'];
 
 export const FAQ = [
   [
@@ -108,11 +109,11 @@ export const FAQ = [
   ],
   [
     'Does it read everything I type?',
-    'No. The extension only reads a field when you trigger a refinement with the icon, the shortcut, or the menu. It then sends that text to your chosen provider and nowhere else.',
+    'No text leaves your browser until you trigger a refinement with the icon, the shortcut, or the menu. It then goes to your chosen provider and nowhere else.',
   ],
   [
     'Which sites does it work on?',
-    "Any site with standard text inputs, textareas, or contenteditable editors, including Gmail, Slack, LinkedIn, X, Notion, and GitHub. Chrome doesn't allow extensions on chrome:// pages or the Chrome Web Store.",
+    "Pages with standard text inputs, textareas, or contenteditable editors. Editors inside iframes aren't covered yet, and Chrome doesn't allow extensions on chrome:// pages or the Chrome Web Store.",
   ],
   [
     "What if I don't like the result?",
@@ -120,6 +121,6 @@ export const FAQ = [
   ],
   [
     'Can I use a model running on my own machine?',
-    'Yes. Choose Custom endpoint and enter any OpenAI-compatible URL, such as Ollama at http://localhost:11434/v1/chat/completions. The provider guide on GitHub covers the one-line manifest change it needs.',
+    'Yes. Choose Custom endpoint, enter any OpenAI-compatible URL, such as Ollama at http://localhost:11434/v1/chat/completions, and name the model. The provider guide on GitHub covers the one-line manifest change it needs.',
   ],
 ];

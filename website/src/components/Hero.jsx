@@ -47,8 +47,8 @@ export default function Hero({ isMac }) {
             transition={{ duration: 0.8, delay: 0.12, ease }}
             className="mt-5.5 max-w-[34rem] text-[1.16rem] text-muted"
           >
-            AI Text Refiner adds a small <span className="text-accent">✦</span> to every text box on the web. One click
-            fixes your grammar and tone, and the result sounds like you wrote it, not a chatbot.
+            AI Text Refiner adds a small <span className="text-accent">✦</span> to the text boxes you write in. One
+            click fixes your grammar and tone, and the result sounds like you wrote it, not a chatbot.
           </motion.p>
 
           <motion.div
@@ -65,14 +65,12 @@ export default function Hero({ isMac }) {
               </Button>
             </div>
             <ul className="mt-7 flex flex-wrap gap-x-5.5 gap-y-2 text-[0.88rem] text-muted" aria-label="Highlights">
-              {['Works in Gmail, Slack, LinkedIn & more', 'Bring your own model', 'No servers, no tracking'].map(
-                (t) => (
-                  <li key={t} className="flex items-center gap-2">
-                    <Check />
-                    {t}
-                  </li>
-                ),
-              )}
+              {['Inputs, textareas and rich editors', 'Bring your own model', 'No servers, no tracking'].map((t) => (
+                <li key={t} className="flex items-center gap-2">
+                  <Check />
+                  {t}
+                </li>
+              ))}
             </ul>
           </motion.div>
         </div>

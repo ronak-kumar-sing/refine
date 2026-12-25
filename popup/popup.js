@@ -3,7 +3,15 @@
  * Handles settings management, UI interactions, quick refine, and import/export
  */
 
-import { getSettings, saveSettings, DEFAULT_SETTINGS, exportSettings, importSettings } from '../utils/storage.js';
+import {
+  apiKeysByProvider,
+  getSettings,
+  saveSettings,
+  DEFAULT_SETTINGS,
+  exportSettings,
+  importSettings,
+} from '../utils/storage.js';
+import { MODEL_OPTIONS, currentModel } from '../utils/models.js';
 
 // Per-provider API keys, kept in memory while the popup is open
 let localApiKeys = {};
@@ -15,35 +23,6 @@ const API_KEY_URLS = {
   gemini: 'https://aistudio.google.com/app/apikey',
   openai: 'https://platform.openai.com/api-keys',
   anthropic: 'https://console.anthropic.com/',
-};
-
-// Model options for each provider
-const MODEL_OPTIONS = {
-  openrouter: [
-    { value: 'anthropic/claude-opus-5.5', label: 'Claude Opus 5.5 (Best writing quality)' },
-    { value: 'anthropic/claude-sonnet-5.5', label: 'Claude Sonnet 5.5 (Balanced)' },
-    { value: 'anthropic/claude-haiku-5.5', label: 'Claude Haiku 5.5 (Fastest)' },
-    { value: 'openai/gpt-5.6-terra', label: 'GPT-5.6 Terra' },
-    { value: 'openai/gpt-4o-mini', label: 'GPT-4o Mini (Low cost)' },
-    { value: 'meta-llama/llama-4-maverick', label: 'Llama 4 Maverick' },
-    { value: 'deepseek/deepseek-v4.1-flash', label: 'DeepSeek V4.1 Flash' },
-  ],
-  experientiallabs: [{ value: 'claude-opus-5.5', label: 'Claude Opus 5.5 (Flagship AI)' }],
-  gemini: [
-    { value: 'gemini-3.8-flash-lite', label: 'Gemini 3.8 Flash-Lite (Fastest & High Availability)' },
-    { value: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (Balanced)' },
-    { value: 'gemini-3.8-pro', label: 'Gemini 3.8 Pro (Best Quality)' },
-  ],
-  openai: [
-    { value: 'gpt-4o', label: 'GPT-4o' },
-    { value: 'gpt-4o-mini', label: 'GPT-4o Mini' },
-    { value: 'gpt-3.5-turbo', label: 'GPT-3.5 Turbo' },
-  ],
-  anthropic: [
-    { value: 'claude-3-5-sonnet-20241022', label: 'Claude 3.5 Sonnet' },
-    { value: 'claude-3-haiku-20240307', label: 'Claude 3 Haiku' },
-  ],
-  custom: [{ value: 'custom', label: 'Custom Model' }],
 };
 
 // Provider display names
@@ -93,7 +72,10 @@ const elements = {
   toggleApiKey: document.getElementById('toggleApiKey'),
   testApiBtn: document.getElementById('testApiBtn'),
   getApiKeyLink: document.getElementById('getApiKeyLink'),
+  modelGroup: document.getElementById('modelGroup'),
   model: document.getElementById('model'),
+  customModelGroup: document.getElementById('customModelGroup'),
+  customModel: document.getElementById('customModel'),
   temperature: document.getElementById('temperature'),
   temperatureValue: document.getElementById('temperatureValue'),
   maxTokens: document.getElementById('maxTokens'),
@@ -120,6 +102,9 @@ const elements = {
 
   // Toast
   toast: document.getElementById('toast'),
+
+  // Footer
+  version: document.getElementById('version'),
 };
 
 /**
@@ -176,6 +161,8 @@ async function updateStats(settings) {
  * Initialize the popup
  */
 async function init() {
+  elements.version.textContent = `v${chrome.runtime.getManifest().version}`;
+
   // Load saved settings
   const settings = await getSettings();
   populateForm(settings);
@@ -209,25 +196,10 @@ function populateForm(settings) {
   elements.customEndpoint.value = settings.customEndpoint || '';
 
   // API settings
-  localApiKeys = { ...(settings.apiKeys || {}) };
-  // Migration for legacy single key or if apiKey is set but not in apiKeys
-  if (!localApiKeys[settings.provider] && settings.apiKey) {
-    localApiKeys[settings.provider] = settings.apiKey;
-  }
-
+  localApiKeys = apiKeysByProvider(settings);
   elements.apiKey.value = localApiKeys[settings.provider] || '';
-  let activeModel = settings.model;
-  if (
-    settings.provider === 'gemini' &&
-    (!activeModel || activeModel === 'gemini-2.5-flash' || activeModel.startsWith('gemini-2.'))
-  ) {
-    activeModel = 'gemini-3.8-flash';
-  } else if (settings.provider === 'openrouter' && !activeModel) {
-    activeModel = 'anthropic/claude-opus-5.5';
-  } else if (settings.provider === 'experientiallabs' && !activeModel) {
-    activeModel = 'claude-opus-5.5';
-  }
-  updateModelOptions(settings.provider, activeModel);
+  updateModelOptions(settings.provider, settings.model);
+  elements.customModel.value = settings.customModel || '';
   elements.temperature.value = settings.temperature;
   elements.temperatureValue.textContent = settings.temperature;
   elements.maxTokens.value = settings.maxTokens;
@@ -256,63 +228,49 @@ function debounce(fn, delay = 300) {
 }
 
 /**
- * Auto-save all current settings to Chrome storage
+ * Auto-save all current settings to Chrome storage.
+ * Resolves to false, after telling the user, if they could not be saved.
  */
-async function autoSave(showNotification = false) {
+async function autoSave() {
+  // Read the form before the first await, so a quick provider switch can't mix up keys
+  const provider = elements.provider.value;
+  const apiKey = elements.apiKey.value.trim();
+  if (apiKey) {
+    localApiKeys[provider] = apiKey;
+  } else {
+    delete localApiKeys[provider];
+  }
+
+  const form = {
+    enabled: elements.extensionEnabled.checked,
+    provider,
+    customEndpoint: elements.customEndpoint.value.trim(),
+    apiKey,
+    apiKeys: { ...localApiKeys },
+    model: elements.model.value,
+    customModel: elements.customModel.value.trim(),
+    temperature: parseFloat(elements.temperature.value),
+    maxTokens: parseInt(elements.maxTokens.value, 10) || DEFAULT_SETTINGS.maxTokens,
+    style: elements.style.value,
+    customInstructions: elements.customInstructions.value.trim(),
+    showOnHoverOnly: elements.showOnHoverOnly.checked,
+    enableKeyboardShortcut: elements.enableKeyboardShortcut.checked,
+    enableUndo: elements.enableUndo.checked,
+    darkMode: elements.darkMode.checked,
+  };
+
   try {
-    const existingSettings = await getSettings();
-    const provider = elements.provider.value;
-    const apiKey = elements.apiKey.value.trim();
-
-    if (apiKey) {
-      localApiKeys[provider] = apiKey;
-    }
-
-    const settings = {
-      ...existingSettings,
-      enabled: elements.extensionEnabled.checked,
-      provider: provider,
-      customEndpoint: elements.customEndpoint.value.trim(),
-      apiKey: apiKey || localApiKeys[provider] || existingSettings.apiKey || '',
-      apiKeys: localApiKeys,
-      model: elements.model.value,
-      temperature: parseFloat(elements.temperature.value),
-      maxTokens: parseInt(elements.maxTokens.value, 10) || DEFAULT_SETTINGS.maxTokens,
-      style: elements.style.value,
-      customInstructions: elements.customInstructions.value.trim(),
-      showOnHoverOnly: elements.showOnHoverOnly.checked,
-      enableKeyboardShortcut: elements.enableKeyboardShortcut.checked,
-      enableUndo: elements.enableUndo.checked,
-      darkMode: elements.darkMode.checked,
-      totalRefinements: existingSettings.totalRefinements || 0,
-    };
-
-    await saveSettings(settings);
-
-    // Notify background & tabs
-    // Tell open tabs to reload settings (they read from storage; keys are never sent)
-    notifyTabs();
-
-    if (showNotification) {
-      showToast('Settings saved!', 'success');
-    }
-  } catch (err) {
-    console.error('Error auto-saving settings:', err);
+    // Open tabs pick the change up from chrome.storage.onChanged
+    await saveSettings({ ...(await getSettings()), ...form });
+    return true;
+  } catch (error) {
+    console.error('Error saving settings:', error);
+    showToast(`Could not save settings: ${error.message}`, 'error');
+    return false;
   }
 }
 
-/**
- * Ask every tab's content script to reload its settings from storage
- */
-function notifyTabs() {
-  chrome.tabs.query({}, (tabs) => {
-    tabs.forEach((tab) => {
-      chrome.tabs.sendMessage(tab.id, { type: 'SETTINGS_UPDATED' }).catch(() => {});
-    });
-  });
-}
-
-const debouncedAutoSave = debounce(() => autoSave(false), 300);
+const debouncedAutoSave = debounce(autoSave, 300);
 
 /**
  * Set up all event listeners
@@ -367,8 +325,9 @@ function setupEventListeners() {
   elements.apiKey.addEventListener('change', () => autoSave());
   elements.apiKey.addEventListener('blur', () => autoSave());
 
-  // Custom endpoint - auto-save
+  // Custom endpoint and model - auto-save
   elements.customEndpoint.addEventListener('change', () => autoSave());
+  elements.customModel.addEventListener('change', () => autoSave());
 
   // UI Toggles - auto-save immediately
   elements.showOnHoverOnly.addEventListener('change', () => autoSave());
@@ -413,8 +372,6 @@ function setupEventListeners() {
     await saveSettings(settings);
     showToast(e.target.checked ? 'Extension enabled' : 'Extension disabled', 'success');
     updateStatus(e.target.checked ? 'Active — Ready to refine' : 'Disabled');
-
-    notifyTabs();
   });
 
   // Quick Refine button
@@ -547,6 +504,8 @@ async function handleImport(e) {
 function updateProviderUI(provider) {
   const isCustom = provider === 'custom';
   elements.customEndpointGroup.style.display = isCustom ? 'block' : 'none';
+  elements.customModelGroup.style.display = isCustom ? 'block' : 'none';
+  elements.modelGroup.style.display = isCustom ? 'none' : 'block';
 }
 
 /**
@@ -564,7 +523,7 @@ function updateModelOptions(provider, selectedModel = null) {
   });
 
   if (selectedModel) {
-    elements.model.value = selectedModel;
+    elements.model.value = currentModel(provider, selectedModel);
   }
 }
 
@@ -590,8 +549,9 @@ async function handleSave() {
       return;
     }
 
-    await autoSave(false);
-    showToast('Settings saved successfully!', 'success');
+    if (await autoSave()) {
+      showToast('Settings saved successfully!', 'success');
+    }
   } catch (error) {
     console.error('Error saving settings:', error);
     showToast('Failed to save settings', 'error');
@@ -614,8 +574,8 @@ async function handleReset() {
     const currentSettings = await getSettings();
     const resetSettings = {
       ...DEFAULT_SETTINGS,
-      apiKey: currentSettings.apiKeys?.[DEFAULT_SETTINGS.provider] || '',
-      apiKeys: currentSettings.apiKeys || {},
+      apiKey: apiKeysByProvider(currentSettings)[DEFAULT_SETTINGS.provider] || '',
+      apiKeys: apiKeysByProvider(currentSettings),
       totalRefinements: currentSettings.totalRefinements || 0,
     };
 
@@ -667,7 +627,7 @@ async function handleTestApi() {
       type: 'TEST_API_KEY',
       provider,
       apiKey,
-      model: elements.model.value,
+      model: provider === 'custom' ? elements.customModel.value.trim() : elements.model.value,
       customEndpoint,
     });
 

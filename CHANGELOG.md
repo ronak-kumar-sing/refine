@@ -7,13 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-25
+
 ### Added
-- Vercel deployment for the website (`vercel.json`): zero-config import, security headers, long-term asset caching, and skipped builds for non-website commits.
+- Browser tests that load the extension into Chromium, run in CI and before a release.
+- A model name field for custom endpoints (Ollama and LM Studio need one).
+- Creative in the context menu.
+- Vercel deployment for the website (`website/vercel.json`): security headers, long-term asset caching, and skipped builds for non-website commits.
 
 ### Changed
 - The GitHub Pages workflow now runs only when started manually, as an alternative to Vercel.
+- Model lists: Claude Sonnet 5.6, Opus 5.6 and Haiku 5.5; GPT-6 Luna and GPT-5.6 Terra; Gemini 3.8 Flash and 3.5 Flash-Lite. Saved settings that point at another model move to the provider's default.
+- In tall fields the ✨ button sits in the bottom corner instead of over the text.
 
 ### Fixed
+- Provider error messages were inserted into the page as HTML.
+- A provider without a saved key was sent another provider's key, and a cleared key came back.
+- Undo lost leading or trailing spaces and rich-text formatting.
+- A reply could overwrite text typed while waiting, replace it with a cut-off result, or edit a read-only field.
+- Buttons were missing from revealed and plaintext-only fields, did not follow scrolling containers, and stayed after their field was removed.
+- The disabled-shortcut setting did not cover the Chrome command; hover-only mode hid the button before it could be clicked.
+- Failed saves were reported as successful, imports did not reach open tabs, and the popup footer had a wrong version and dead links.
+- The website's privacy section was unreadable in light mode, its download link led to an empty page, and Vercel skipped the production build and then could not install the site.
 - `npm test` failed in CI on Node 22, which treats `node --test test/` as a file path. It now uses a glob.
 - Errors re-thrown in `catch` blocks keep the original error as `cause` (required by ESLint 10's `preserve-caught-error`).
 
@@ -100,6 +115,3 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - All API calls use HTTPS
 - API keys never exposed in console or page context
 - Input validation and sanitization
-
-[Unreleased]: https://github.com/ronak-kumar-sing/refine/compare/v1.1.0...HEAD
-[1.1.0]: https://github.com/ronak-kumar-sing/refine/releases/tag/v1.1.0

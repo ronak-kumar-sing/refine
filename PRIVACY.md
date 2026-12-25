@@ -1,6 +1,6 @@
 # Privacy Policy for AI Text Refiner
 
-**Last updated: November 14, 2026**
+**Last updated: December 25, 2026**
 
 ## Overview
 
@@ -19,8 +19,8 @@ AI Text Refiner ("the Extension") is committed to protecting your privacy. This 
 
 ### What We DO Use
 
-- ✅ **Chrome Storage API**: Used solely to save your extension settings (provider choice, model selection, UI preferences) locally in your browser
-- ✅ **Your API Key**: Stored locally in Chrome's secure sync storage and only used to authenticate requests to your chosen LLM provider
+- ✅ **Chrome Storage API**: Used solely to save your extension settings (provider choice, model selection, UI preferences) in `chrome.storage.sync`
+- ✅ **Your API Key**: Saved in the same place and only used to authenticate requests to that key's provider
 
 ## Data Flow
 
@@ -45,8 +45,10 @@ When you use this extension, your text is processed by your chosen LLM provider.
 ## API Key Security
 
 - Your API keys are stored using Chrome's `chrome.storage.sync` API
-- Keys are encrypted by Chrome and synced across your logged-in Chrome browsers
-- Keys never leave your browser except when authenticating with your LLM provider
+- If Chrome Sync is on, Chrome copies them, with your other settings, to your signed-in browsers through your Google account
+- Chrome's documentation advises against keeping sensitive data in this storage, so use a key with a spending limit
+- Apart from Chrome Sync, a key is only sent to its own LLM provider
+- Web pages cannot read your keys, and the extension's page script does not load them
 - We cannot access, view, or retrieve your API keys
 
 ## Permissions Explained
@@ -102,7 +104,7 @@ For privacy-related questions or concerns, please:
 
 1. Your text goes directly to your chosen AI provider
 2. We never see, store, or process your text
-3. Your API keys stay in your browser
+3. We never receive your API keys
 4. No tracking, no analytics, no data collection
 
 ---

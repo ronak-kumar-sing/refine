@@ -3,6 +3,8 @@
  * Handles Chrome storage operations for settings
  */
 
+import { currentModel, defaultModel } from './models.js';
+
 /**
  * Default settings for the extension
  */
@@ -16,7 +18,8 @@ export const DEFAULT_SETTINGS = {
   customEndpoint: '',
   apiKey: '',
   apiKeys: {},
-  model: 'gemini-3.8-flash',
+  model: defaultModel('gemini'),
+  customModel: '', // model name sent to a custom endpoint, e.g. "llama3.2" for Ollama
   temperature: 0.7,
   maxTokens: 2048,
 
@@ -41,17 +44,24 @@ export async function getSettings() {
     chrome.storage.sync.get(DEFAULT_SETTINGS, (result) => {
       // Merge with defaults to ensure all keys exist
       const merged = { ...DEFAULT_SETTINGS, ...result };
-      // Auto-migrate deprecated Gemini models to gemini-3.8-flash
-      if (
-        merged.provider === 'gemini' &&
-        (merged.model === 'gemini-2.5-flash' || merged.model?.startsWith('gemini-2.'))
-      ) {
-        merged.model = 'gemini-3.8-flash';
-        chrome.storage.sync.set({ model: 'gemini-3.8-flash' });
+      // Move settings that still point at a retired model to the provider's default
+      const model = currentModel(merged.provider, merged.model);
+      if (model !== merged.model) {
+        merged.model = model;
+        chrome.storage.sync.set({ model });
       }
       resolve(merged);
     });
   });
+}
+
+/**
+ * Saved API keys by provider. Early versions stored a single `apiKey` for the selected provider.
+ * A provider with no key of its own gets none: keys are never shared between providers.
+ */
+export function apiKeysByProvider({ provider, apiKey, apiKeys }) {
+  if (Object.keys(apiKeys ?? {}).length === 0 && apiKey) return { [provider]: apiKey };
+  return { ...apiKeys };
 }
 
 /**
@@ -173,7 +183,7 @@ function validateSettings(settings) {
   });
 
   // Sanitize string settings
-  const stringSettings = ['apiKey', 'customEndpoint', 'customInstructions', 'model'];
+  const stringSettings = ['apiKey', 'customEndpoint', 'customInstructions', 'model', 'customModel'];
   stringSettings.forEach((key) => {
     if (typeof validated[key] !== 'string') {
       validated[key] = DEFAULT_SETTINGS[key];
@@ -247,14 +257,11 @@ export async function importSettings(jsonString) {
     const imported = JSON.parse(jsonString);
     const current = await getSettings();
 
-    // Merge imported settings with current, keeping API key
-    const merged = {
-      ...current,
-      ...imported,
-      // Never let an imported file overwrite locally stored credentials
-      apiKey: current.apiKey,
-      apiKeys: current.apiKeys,
-    };
+    // Take only known settings, and never let a file overwrite locally stored credentials
+    const known = Object.entries(imported).filter(([key]) => key in DEFAULT_SETTINGS);
+    const apiKeys = apiKeysByProvider(current);
+    const merged = { ...current, ...Object.fromEntries(known), apiKeys };
+    merged.apiKey = apiKeys[merged.provider] || '';
 
     await saveSettings(merged);
   } catch (error) {

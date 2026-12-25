@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-import { RELEASE_URL, REPO_URL } from '../data/content.js';
+import { DOWNLOAD_URL, REPO_URL } from '../data/content.js';
 import { Button, Container, Reveal, SectionHead } from './ui.jsx';
 
 const CLONE = `git clone ${REPO_URL}.git`;
@@ -42,9 +42,9 @@ export default function Install() {
       title: 'Download',
       body: (
         <>
-          Get the latest{' '}
-          <a href={RELEASE_URL} className="text-accent-ink underline underline-offset-3">
-            release zip
+          Get the{' '}
+          <a href={DOWNLOAD_URL} className="text-accent-ink underline underline-offset-3">
+            source zip
           </a>{' '}
           and unzip it, or clone the repository.
         </>
@@ -106,8 +106,8 @@ export default function Install() {
           ))}
         </ol>
         <div className="mt-10 flex flex-wrap justify-center gap-3">
-          <Button size="lg" href={RELEASE_URL}>
-            Download latest release
+          <Button size="lg" href={DOWNLOAD_URL}>
+            Download zip
           </Button>
           <Button size="lg" variant="ghost" href={REPO_URL}>
             View source on GitHub

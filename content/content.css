@@ -91,6 +91,18 @@
   opacity: 0.7 !important;
 }
 
+/* Tall fields: sit in the bottom corner, clear of the text and the resize handle */
+.ai-refiner-icon.ai-refiner-icon-tall {
+  top: auto !important;
+  bottom: 6px !important;
+  right: 14px !important;
+  transform: none !important;
+}
+
+.ai-refiner-icon.ai-refiner-icon-tall:hover {
+  transform: scale(1.1) !important;
+}
+
 /* Sparkle Tooltip */
 .ai-refiner-tooltip {
   position: absolute !important;

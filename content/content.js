@@ -6,27 +6,64 @@
 // Configuration
 const ICON_SIZE = 24;
 const ICON_PADDING = 5;
-const DEBOUNCE_DELAY = 100;
+const TALL_FIELD = ICON_SIZE * 2; // above this height the button moves to the bottom corner
+const RESCAN_DELAY = 100;
+const FIELD_SELECTOR = [
+  'textarea',
+  'input:not([type])',
+  'input[type="text"]',
+  'input[type="email"]',
+  'input[type="search"]',
+  '[contenteditable="true"]',
+  '[contenteditable=""]',
+  '[contenteditable="plaintext-only"]',
+].join(', ');
+
+// The only settings this script needs. API keys are deliberately never read into web pages.
+const SETTING_DEFAULTS = {
+  enabled: true,
+  showOnHoverOnly: false,
+  enableKeyboardShortcut: true,
+  enableUndo: true,
+  style: 'professional',
+  customInstructions: '',
+};
 
 // State management
 let settings = null;
 let activeField = null;
-const originalTexts = new WeakMap(); // Store original text for undo (weak: no leaks when fields are removed)
-let observer = null;
-let processedFields = new WeakSet();
-let iconElements = new WeakMap();
+let hoveredField = null;
+let rescanTimer = null;
+let positionFrame = null;
+const buttons = new Map(); // field -> { wrapper, icon }; entries are dropped when the field goes away
+const buttonFields = new WeakMap(); // wrapper -> field
+const busyFields = new WeakSet();
+const mutationObserver = new MutationObserver(handleMutations);
+const resizeObserver = new ResizeObserver(schedulePositions);
 
 /**
  * Initialize the content script
  */
 async function init() {
-  // Load settings
+  if (!document.body) return; // e.g. a raw XML or SVG document
+
   settings = await loadSettings();
 
   // Always listen, so enabling the extension from the popup takes effect without a reload.
   // The handlers themselves check the current settings.
   chrome.runtime.onMessage.addListener(handleMessage);
+  chrome.storage.onChanged.addListener(handleStorageChange);
   document.addEventListener('keydown', handleKeyboardShortcut);
+  document.addEventListener('focusin', handleFocusIn, true);
+  document.addEventListener('focusout', handleFocusOut, true);
+  document.addEventListener('input', (event) => updateIcon(event.target), true);
+  document.addEventListener('mouseover', (event) => setHoveredField(fieldOf(event.target)), true);
+  document.addEventListener('mouseout', (event) => event.relatedTarget || setHoveredField(null), true);
+  // Capture phase, so scrolling any container moves the buttons, not just scrolling the page
+  window.addEventListener('scroll', schedulePositions, { capture: true, passive: true });
+  window.addEventListener('resize', schedulePositions, { passive: true });
+  document.addEventListener('transitionend', schedulePositions, true);
+  document.addEventListener('animationend', schedulePositions, true);
 
   if (settings.enabled) {
     activate();
@@ -34,72 +71,66 @@ async function init() {
 }
 
 /**
- * Attach icons to existing fields and start watching for new ones
+ * Attach icons to existing fields and start watching for changes
  */
 function activate() {
-  processTextFields();
-  setupMutationObserver();
+  scanFields();
+  resizeObserver.observe(document.body);
+  mutationObserver.observe(document.documentElement, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['class', 'style', 'hidden', 'readonly', 'disabled', 'contenteditable'],
+  });
 }
 
 /**
  * Remove icons and stop watching the DOM
  */
 function deactivate() {
-  observer?.disconnect();
-  observer = null;
-  removeAllIcons();
+  mutationObserver.disconnect();
+  resizeObserver.disconnect();
+  for (const field of [...buttons.keys()]) detach(field);
+  document.querySelectorAll('.ai-refiner-notification, .ai-refiner-undo').forEach((el) => el.remove());
 }
 
 /**
  * Load settings from storage
  */
-async function loadSettings() {
-  return new Promise((resolve) => {
-    chrome.storage.sync.get(null, (result) => {
-      resolve({
-        enabled: result.enabled ?? true,
-        showOnHoverOnly: result.showOnHoverOnly ?? false,
-        enableKeyboardShortcut: result.enableKeyboardShortcut ?? true,
-        enableUndo: result.enableUndo ?? true,
-        style: result.style ?? 'professional',
-        customInstructions: result.customInstructions ?? '',
-      });
-    });
-  });
+function loadSettings() {
+  return new Promise((resolve) => chrome.storage.sync.get(SETTING_DEFAULTS, resolve));
 }
 
 /**
- * Handle messages from popup or background script
+ * Apply settings changed in the popup, by an import, or synced from another device
+ */
+async function handleStorageChange(changes, areaName) {
+  if (areaName !== 'sync' || !Object.keys(changes).some((key) => key in SETTING_DEFAULTS)) return;
+
+  settings = await loadSettings();
+  if (!settings.enabled) {
+    deactivate();
+    return;
+  }
+  activate();
+  for (const field of buttons.keys()) updateIcon(field);
+}
+
+/**
+ * Handle messages from the background script
  */
 function handleMessage(message) {
-  if (!settings) {
-    return false;
-  }
+  if (!settings?.enabled) return false;
 
-  if (message.type === 'SETTINGS_UPDATED') {
-    // Re-read from storage rather than trusting the message payload, and only
-    // keep the non-sensitive fields this script needs (no API keys in page context).
-    loadSettings().then((latest) => {
-      settings = latest;
-      if (settings.enabled) {
-        activate();
-      } else {
-        deactivate();
-      }
-    });
-  } else if (!settings.enabled) {
-    return false;
-  } else if (message.type === 'REFINE_ACTIVE_FIELD') {
-    if (activeField) {
-      refineText(activeField);
-    }
+  const field = currentField();
+  if (message.type === 'REFINE_ACTIVE_FIELD') {
+    // Sent for the browser-level command, which the shortcut setting covers too
+    if (settings.enableKeyboardShortcut && field) refineText(field);
   } else if (message.type === 'CONTEXT_MENU_REFINE') {
-    // Handle context menu refinement - find the active text field
-    const target = document.activeElement;
-    if (target && isTextField(target)) {
-      refineText(target, message.styleOverride);
-    } else if (activeField) {
-      refineText(activeField, message.styleOverride);
+    if (field) {
+      refineText(field, message.styleOverride);
+    } else {
+      showNotification('Click inside a text field first, then choose Refine.', 'warning');
     }
   }
 
@@ -108,131 +139,187 @@ function handleMessage(message) {
 }
 
 /**
- * Process all text input fields on the page
+ * Handle keyboard shortcut: Ctrl/Cmd+K or Ctrl/Cmd+Shift+R
  */
-function processTextFields() {
-  // Find all text input elements
-  const textInputs = document.querySelectorAll(
-    'input[type="text"], input[type="email"], input[type="search"], input:not([type]), textarea',
-  );
-  const contentEditables = document.querySelectorAll('[contenteditable="true"]');
+function handleKeyboardShortcut(event) {
+  if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+  const isShortcut = event.key.toLowerCase() === (event.shiftKey ? 'r' : 'k');
+  if (!isShortcut || !settings.enabled || !settings.enableKeyboardShortcut) return;
 
-  textInputs.forEach((field) => attachIconToField(field));
-  contentEditables.forEach((field) => attachIconToField(field));
+  const field = currentField();
+  if (!field || !isEditable(field)) return; // leave the key to the page
+
+  event.preventDefault();
+  event.stopPropagation();
+  refineText(field);
 }
 
-/**
- * Set up MutationObserver to detect dynamically added fields
- */
-function setupMutationObserver() {
-  if (observer) {
-    return;
+function handleFocusIn(event) {
+  const field = event.target;
+  if (!isTextField(field)) return;
+
+  activeField = field;
+  if (settings.enabled) {
+    attach(field); // covers fields that were hidden when the page was scanned
+    updateIcon(field);
   }
+}
 
-  // Debounced full rescan: cheap because already-processed fields are skipped,
-  // and unlike debouncing the mutation list it never drops earlier batches.
-  observer = new MutationObserver(
-    debounce(() => {
-      if (settings?.enabled) {
-        processTextFields();
-      }
-    }, DEBOUNCE_DELAY),
-  );
+function handleFocusOut(event) {
+  const field = event.target;
+  setTimeout(() => {
+    if (activeField === field && document.activeElement !== field) activeField = null;
+    updateIcon(field);
+  }, 200);
+}
 
-  observer.observe(document.body, {
-    childList: true,
-    subtree: true,
-  });
+/** The field the user is in right now, if any. */
+function currentField() {
+  return isTextField(document.activeElement) ? document.activeElement : activeField;
+}
+
+/** The field a node belongs to: the field, something inside an editor, or the field's button. */
+function fieldOf(node) {
+  if (!(node instanceof Element)) return null;
+  const wrapper = node.closest('.ai-refiner-wrapper');
+  if (wrapper) return buttonFields.get(wrapper) ?? null;
+  const field = node.closest(FIELD_SELECTOR);
+  return field && buttons.has(field) ? field : null;
+}
+
+function setHoveredField(field) {
+  if (field === hoveredField) return;
+  const previous = hoveredField;
+  hoveredField = field;
+  updateIcon(previous);
+  updateIcon(field);
 }
 
 /**
  * Check if an element is a text input field
  */
 function isTextField(element) {
-  if (!element.tagName) return false;
+  if (!(element instanceof HTMLElement)) return false;
+  // For rich editors, only the outermost editable element counts
+  return element.matches(FIELD_SELECTOR) || (element.isContentEditable && !element.parentElement?.isContentEditable);
+}
 
-  const tagName = element.tagName.toLowerCase();
+function isEditable(field) {
+  return (
+    isTextField(field) &&
+    !field.readOnly &&
+    !field.matches(':disabled') &&
+    field.getAttribute('aria-readonly') !== 'true'
+  );
+}
 
-  if (tagName === 'textarea') return true;
-  if (element.getAttribute('contenteditable') === 'true') return true;
-  if (tagName === 'input') {
-    const type = element.type?.toLowerCase() || 'text';
-    return ['text', 'email', 'search', ''].includes(type);
-  }
+/**
+ * Process all text input fields on the page
+ */
+function scanFields() {
+  document.querySelectorAll(FIELD_SELECTOR).forEach(attach);
+  positionButtons();
+}
 
-  return false;
+/**
+ * Debounced rescan for fields that were added, revealed, moved or removed
+ */
+function handleMutations(records) {
+  if (rescanTimer || records.every((record) => isOwnElement(record.target))) return;
+  rescanTimer = setTimeout(() => {
+    rescanTimer = null;
+    if (settings.enabled) scanFields();
+  }, RESCAN_DELAY);
+}
+
+function isOwnElement(node) {
+  return Boolean(node.closest?.('.ai-refiner-wrapper, .ai-refiner-notification, .ai-refiner-undo'));
 }
 
 /**
  * Attach sparkle icon to a text field
  */
-function attachIconToField(field) {
-  // Skip if already processed or not visible
-  if (processedFields.has(field)) return;
-  if (!isVisible(field)) return;
-  if (field.readOnly || field.disabled) return;
+function attach(field) {
+  if (buttons.has(field) || !isVisible(field) || !isEditable(field)) return;
 
-  processedFields.add(field);
-
-  // Create wrapper if needed for positioning
-  const wrapper = createIconWrapper(field);
-  const icon = createSparkleIcon();
-
-  wrapper.appendChild(icon);
-  iconElements.set(field, { wrapper, icon });
-
-  // Set up event listeners
-  setupFieldListeners(field, icon);
-
-  // Initial visibility check
-  updateIconVisibility(field, icon);
-}
-
-/**
- * Create wrapper for the icon
- */
-function createIconWrapper(field) {
+  // The button lives in <body>, in a wrapper laid over the field, so the page's markup is untouched
   const wrapper = document.createElement('div');
   wrapper.className = 'ai-refiner-wrapper';
+  wrapper.style.cssText = 'position: absolute; top: 0; left: 0; pointer-events: none; z-index: 2147483647;';
 
-  // Position the wrapper relative to the field
-  const rect = field.getBoundingClientRect();
-  const scrollTop = window.pageYOffset || document.documentElement.scrollTop;
-  const scrollLeft = window.pageXOffset || document.documentElement.scrollLeft;
+  const icon = createSparkleIcon();
+  icon.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    refineText(field);
+  });
 
-  wrapper.style.cssText = `
-    position: absolute;
-    top: ${rect.top + scrollTop}px;
-    left: ${rect.left + scrollLeft}px;
-    width: ${rect.width}px;
-    height: ${rect.height}px;
-    pointer-events: none;
-    z-index: 2147483647;
-  `;
-
+  wrapper.appendChild(icon);
   document.body.appendChild(wrapper);
+  buttons.set(field, { wrapper, icon });
+  buttonFields.set(wrapper, field);
+  resizeObserver.observe(field);
 
-  // Update position on scroll and resize
-  const updatePosition = debounce(() => {
-    if (!document.body.contains(field)) {
-      wrapper.remove();
-      return;
+  position(field);
+  updateIcon(field);
+}
+
+function detach(field) {
+  buttons.get(field)?.wrapper.remove();
+  buttons.delete(field);
+  resizeObserver.unobserve(field);
+}
+
+function schedulePositions() {
+  if (positionFrame) return;
+  positionFrame = requestAnimationFrame(() => {
+    positionFrame = null;
+    positionButtons();
+  });
+}
+
+function positionButtons() {
+  for (const [field, { wrapper }] of buttons) {
+    if (!field.isConnected || !isEditable(field)) {
+      detach(field);
+      continue;
     }
+    if (!wrapper.isConnected) document.body.appendChild(wrapper);
+    position(field);
+  }
+}
 
-    const newRect = field.getBoundingClientRect();
-    const newScrollTop = window.pageYOffset || document.documentElement.scrollTop;
-    const newScrollLeft = window.pageXOffset || document.documentElement.scrollLeft;
+/** Lay the wrapper exactly over its field, or hide it while the field can't be seen. */
+function position(field) {
+  const { wrapper } = buttons.get(field);
+  if (!isVisible(field) || isScrolledOutOfView(field)) {
+    wrapper.style.display = 'none';
+    return;
+  }
+  wrapper.style.display = 'block';
 
-    wrapper.style.top = `${newRect.top + newScrollTop}px`;
-    wrapper.style.left = `${newRect.left + newScrollLeft}px`;
-    wrapper.style.width = `${newRect.width}px`;
-    wrapper.style.height = `${newRect.height}px`;
-  }, 16);
+  const target = field.getBoundingClientRect();
+  buttons.get(field).icon.classList.toggle('ai-refiner-icon-tall', target.height > TALL_FIELD);
+  const current = wrapper.getBoundingClientRect();
+  // Correcting by the measured difference also works when <body> is offset or positioned
+  wrapper.style.top = `${parseFloat(wrapper.style.top) + target.top - current.top}px`;
+  wrapper.style.left = `${parseFloat(wrapper.style.left) + target.left - current.left}px`;
+  wrapper.style.width = `${target.width}px`;
+  wrapper.style.height = `${target.height}px`;
+}
 
-  window.addEventListener('scroll', updatePosition, { passive: true });
-  window.addEventListener('resize', updatePosition, { passive: true });
+/** True when a scrolling container has clipped away the spot where the button would sit. */
+function isScrolledOutOfView(field) {
+  const rect = field.getBoundingClientRect();
+  const x = rect.right - ICON_PADDING - ICON_SIZE / 2;
+  const y = rect.height > TALL_FIELD ? rect.bottom - ICON_SIZE / 2 : rect.top + rect.height / 2;
 
-  return wrapper;
+  for (let el = field.parentElement; el && el !== document.body; el = el.parentElement) {
+    if (el === document.documentElement || window.getComputedStyle(el).overflow === 'visible') continue;
+    const box = el.getBoundingClientRect();
+    if (x < box.left || x > box.right || y < box.top || y > box.bottom) return true;
+  }
+  return false;
 }
 
 /**
@@ -241,7 +328,6 @@ function createIconWrapper(field) {
 function createSparkleIcon() {
   const icon = document.createElement('button');
   icon.className = 'ai-refiner-icon';
-  icon.innerHTML = '✨';
   icon.type = 'button';
   icon.title = 'Refine text with AI (⌘K / Ctrl+K)';
   icon.setAttribute('aria-label', 'Refine text with AI');
@@ -270,7 +356,10 @@ function createSparkleIcon() {
     z-index: 2147483647;
   `;
 
-  // Add tooltip
+  // The glyph is separate from the tooltip so the loading spinner can replace it alone
+  const glyph = document.createElement('span');
+  glyph.textContent = '✨';
+
   const tooltip = document.createElement('div');
   tooltip.className = 'ai-refiner-tooltip';
   tooltip.textContent = 'Refine with AI';
@@ -292,127 +381,54 @@ function createSparkleIcon() {
     box-shadow: 0 4px 12px rgba(0,0,0,0.15);
     z-index: 2147483647;
   `;
-  icon.appendChild(tooltip);
+  icon.append(glyph, tooltip);
 
-  // Show/hide tooltip on hover
-  icon.addEventListener('mouseenter', () => {
-    tooltip.style.opacity = '1';
-    tooltip.style.visibility = 'visible';
-  });
-  icon.addEventListener('mouseleave', () => {
-    tooltip.style.opacity = '0';
-    tooltip.style.visibility = 'hidden';
-  });
+  const setTooltip = (visible) => {
+    tooltip.style.opacity = visible ? '1' : '0';
+    tooltip.style.visibility = visible ? 'visible' : 'hidden';
+  };
+  icon.addEventListener('mouseenter', () => setTooltip(true));
+  icon.addEventListener('mouseleave', () => setTooltip(false));
+  // Keep the caret in the field while clicking the button
+  icon.addEventListener('mousedown', (event) => event.preventDefault());
 
   return icon;
 }
 
-/**
- * Set up event listeners for a field
- */
-function setupFieldListeners(field, icon) {
-  // Focus/blur events
-  field.addEventListener('focus', () => {
-    activeField = field;
-    updateIconVisibility(field, icon);
-  });
-
-  field.addEventListener('blur', () => {
-    setTimeout(() => {
-      if (activeField === field) {
-        activeField = null;
-      }
-      updateIconVisibility(field, icon);
-    }, 200);
-  });
-
-  // Input event
-  field.addEventListener('input', () => {
-    updateIconVisibility(field, icon);
-  });
-
-  // Hover events (if showOnHoverOnly is enabled)
-  if (settings.showOnHoverOnly) {
-    field.addEventListener('mouseenter', () => {
-      if (getFieldText(field).trim()) {
-        showIcon(icon);
-      }
-    });
-
-    field.addEventListener('mouseleave', () => {
-      if (document.activeElement !== field) {
-        hideIcon(icon);
-      }
-    });
-  }
-
-  // Icon click handler
-  icon.addEventListener('click', async (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    await refineText(field);
-  });
-
-  // Icon hover effects
-  icon.addEventListener('mouseenter', () => {
-    icon.style.transform = 'translateY(-50%) scale(1.1)';
-    icon.style.boxShadow = '0 4px 12px rgba(99, 102, 241, 0.4)';
-  });
-
-  icon.addEventListener('mouseleave', () => {
-    icon.style.transform = 'translateY(-50%) scale(1)';
-    icon.style.boxShadow = '0 2px 8px rgba(0, 0, 0, 0.1)';
-  });
+function setBusy(icon, busy) {
+  if (!icon) return;
+  const glyph = icon.firstElementChild;
+  glyph.className = busy ? 'ai-refiner-spinner' : '';
+  glyph.textContent = busy ? '' : '✨';
+  icon.disabled = busy;
 }
 
 /**
- * Update icon visibility based on field state
+ * Show or hide a field's icon based on focus, hover and content
  */
-function updateIconVisibility(field, icon) {
-  if (!settings?.enabled) {
-    hideIcon(icon);
-    return;
-  }
+function updateIcon(field) {
+  const entry = buttons.get(field);
+  if (!entry) return;
 
   const hasText = getFieldText(field).trim().length > 0;
-  const isFocused = document.activeElement === field;
+  const visible = settings.showOnHoverOnly
+    ? hoveredField === field && hasText
+    : document.activeElement === field || hasText;
 
-  if (settings.showOnHoverOnly) {
-    // Only show on hover (handled by mouseenter/mouseleave)
-    if (!isFocused && !hasText) {
-      hideIcon(icon);
-    }
-  } else {
-    // Show when focused or has text
-    if (isFocused || hasText) {
-      showIcon(icon);
-    } else {
-      hideIcon(icon);
-    }
-  }
+  entry.icon.style.opacity = visible ? '1' : '0';
+  entry.icon.style.visibility = visible ? 'visible' : 'hidden';
 }
 
-/**
- * Show the icon with animation
- */
-function showIcon(icon) {
-  icon.style.opacity = '1';
-  icon.style.visibility = 'visible';
-}
-
-/**
- * Hide the icon with animation
- */
-function hideIcon(icon) {
-  icon.style.opacity = '0';
-  icon.style.visibility = 'hidden';
+/** Inputs and textareas hold plain text in `value`; rich editors hold markup. */
+function isValueField(field) {
+  return field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement;
 }
 
 /**
  * Get text from a field (works for input, textarea, and contenteditable)
  */
 function getFieldText(field) {
-  if (field.tagName.toLowerCase() === 'input' || field.tagName.toLowerCase() === 'textarea') {
+  if (isValueField(field)) {
     return field.value;
   }
   return field.innerText || field.textContent || '';
@@ -422,165 +438,133 @@ function getFieldText(field) {
  * Set text in a field
  */
 function setFieldText(field, text) {
-  if (field.tagName.toLowerCase() === 'input' || field.tagName.toLowerCase() === 'textarea') {
-    const proto =
-      field.tagName.toLowerCase() === 'input'
-        ? window.HTMLInputElement.prototype
-        : window.HTMLTextAreaElement.prototype;
-    const valueSetter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
-    if (valueSetter) {
-      valueSetter.call(field, text);
-    } else {
-      field.value = text;
-    }
-    field.dispatchEvent(new Event('input', { bubbles: true }));
-    field.dispatchEvent(new Event('change', { bubbles: true }));
-  } else {
-    field.focus();
-    try {
-      document.execCommand('selectAll', false, null);
-      if (!document.execCommand('insertText', false, text)) {
-        field.innerText = text;
-      }
-    } catch (e) {
-      field.innerText = text;
-    }
-    field.dispatchEvent(new Event('input', { bubbles: true }));
+  if (!isValueField(field)) {
+    replaceContent(field, 'insertText', text);
+    return;
   }
+
+  // Use the native setter so frameworks such as React notice the change
+  const proto = field instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype;
+  Object.getOwnPropertyDescriptor(proto, 'value').set.call(field, text);
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  field.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+/** Replace everything in a rich editor, going through editing commands so the editor notices. */
+function replaceContent(field, command, content) {
+  field.focus();
+  document.execCommand('selectAll', false, null);
+  if (!document.execCommand(command, false, content)) {
+    field[command === 'insertHTML' ? 'innerHTML' : 'innerText'] = content;
+  }
+  field.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
 /**
  * Refine text using AI - Inline with Animation
  */
 async function refineText(field, styleOverride = null) {
-  const text = getFieldText(field).trim();
+  if (busyFields.has(field)) return; // a second click or key press while waiting
 
+  if (!isEditable(field)) {
+    showNotification('This field is read-only', 'warning');
+    return;
+  }
+
+  const textAtRequest = getFieldText(field);
+  const text = textAtRequest.trim();
   if (!text) {
     showNotification('No text to refine', 'warning');
     return;
   }
 
-  const iconData = iconElements.get(field);
-  // Icon data might be missing if triggered via shortcut on a non-hovered field
-  // Try to find icon if missing, or proceed without icon animation
-  const icon = iconData?.icon;
+  // Kept exactly as it was, formatting and whitespace included, for Undo
+  const original = isValueField(field) ? field.value : field.innerHTML;
+  const icon = buttons.get(field)?.icon;
 
-  // Store original text for undo
-  if (settings.enableUndo) {
-    originalTexts.set(field, text);
-  }
-
-  // Show loading state
-  if (icon) {
-    icon.innerHTML = '<span class="ai-refiner-spinner"></span>';
-    icon.disabled = true;
-  }
+  busyFields.add(field);
+  setBusy(icon, true);
 
   try {
     // Send message to background script for API call
     const response = await chrome.runtime.sendMessage({
       type: 'REFINE_TEXT',
-      text: text,
+      text,
       style: styleOverride || settings.style,
       customInstructions: settings.customInstructions,
     });
 
-    if (response.error) {
-      throw new Error(response.error);
+    if (!response?.refinedText) {
+      throw new Error(response?.error || 'No response from the extension. Reload the page and try again.');
     }
 
-    // Update field with refined text safely with animation
-    await animateTextReplacement(field, response.refinedText);
+    const replaced = await animateTextReplacement(field, response.refinedText, textAtRequest);
+    if (!replaced) {
+      showNotification('Your text changed while it was being refined, so it was left as it is.', 'warning');
+      return;
+    }
 
-    // Show success notification
     showNotification('Text refined successfully!', 'success');
-
-    // Add undo option if enabled
     if (settings.enableUndo) {
-      showUndoNotification(field);
+      showUndoNotification(field, original);
     }
   } catch (error) {
     console.error('Refinement error:', error);
     showNotification(error.message || 'Failed to refine text', 'error');
   } finally {
-    // Restore icon
-    if (icon) {
-      icon.innerHTML = '✨';
-      icon.disabled = false;
-    }
+    busyFields.delete(field);
+    setBusy(icon, false);
   }
 }
 
 /**
- * Animate text replacement
+ * Swap in the new text with a short blur.
+ * Resolves false, leaving the field alone, if its text is no longer `expectedText`.
  */
-async function animateTextReplacement(field, newText) {
+function animateTextReplacement(field, newText, expectedText) {
+  const canReplace = () => field.isConnected && isEditable(field) && getFieldText(field) === expectedText;
+
   return new Promise((resolve) => {
+    if (!canReplace()) {
+      resolve(false);
+      return;
+    }
+
     // 1. Lock height to prevent layout shift
     const originalHeight = field.style.height;
-    const computedHeight = window.getComputedStyle(field).height;
-    field.style.height = computedHeight;
+    field.style.height = window.getComputedStyle(field).height;
 
     // 2. Blur out
     field.classList.add('ai-refiner-blur-out');
 
     setTimeout(() => {
-      // 3. Swap text
-      setFieldText(field, newText);
-
-      // 4. Blur in
       field.classList.remove('ai-refiner-blur-out');
-      field.classList.add('ai-refiner-blur-in');
+      if (!canReplace()) {
+        field.style.height = originalHeight;
+        resolve(false);
+        return;
+      }
 
-      // 5. Success Pulse
-      field.classList.add('ai-refiner-pulse-animation');
+      // 3. Swap text, then blur back in with a success pulse
+      setFieldText(field, newText);
+      field.classList.add('ai-refiner-blur-in', 'ai-refiner-pulse-animation');
 
-      // 6. Cleanup
+      // 4. Cleanup
       setTimeout(() => {
         field.style.height = originalHeight;
-        field.classList.remove('ai-refiner-blur-in');
-        field.classList.remove('ai-refiner-pulse-animation');
-        resolve();
+        field.classList.remove('ai-refiner-blur-in', 'ai-refiner-pulse-animation');
+        resolve(true);
       }, 800);
     }, 300);
   });
 }
 
 /**
- * Handle keyboard shortcut
- */
-function handleKeyboardShortcut(e) {
-  // Check for Command+K (Mac) or Ctrl+K (Windows/Linux)
-  const isCmdK = (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k';
-
-  // Also support the configured shortcut (default Ctrl+Shift+R)
-  const isConfiguredShortcut = (e.ctrlKey || e.metaKey) && e.shiftKey && e.key === 'R';
-
-  if ((isCmdK || isConfiguredShortcut) && settings?.enabled && settings.enableKeyboardShortcut) {
-    // Check if we are focused on a text field
-    const activeElement = document.activeElement;
-    if (isTextField(activeElement)) {
-      e.preventDefault();
-      e.stopPropagation();
-      refineText(activeElement);
-    } else if (activeField) {
-      // Fallback to last known active field
-      e.preventDefault();
-      e.stopPropagation();
-      refineText(activeField);
-    }
-  }
-}
-
-/**
- * Show notification toast
+ * Show notification toast. The message can come from a provider, so it is only ever set as text.
  */
 function showNotification(message, type = 'info') {
   // Remove existing notification
-  const existing = document.querySelector('.ai-refiner-notification');
-  if (existing) {
-    existing.remove();
-  }
+  document.querySelector('.ai-refiner-notification')?.remove();
 
   const icons = {
     success: '✅',
@@ -591,7 +575,12 @@ function showNotification(message, type = 'info') {
 
   const notification = document.createElement('div');
   notification.className = `ai-refiner-notification ai-refiner-notification-${type}`;
-  notification.innerHTML = `<span style="margin-right: 6px;">${icons[type] || icons.info}</span>${message}`;
+  notification.setAttribute('role', 'status');
+
+  const glyph = document.createElement('span');
+  glyph.style.marginRight = '6px';
+  glyph.textContent = icons[type] || icons.info;
+  notification.append(glyph, message);
 
   document.body.appendChild(notification);
 
@@ -610,31 +599,33 @@ function showNotification(message, type = 'info') {
 /**
  * Show undo notification
  */
-function showUndoNotification(field) {
-  const existing = document.querySelector('.ai-refiner-undo');
-  if (existing) {
-    existing.remove();
-  }
+function showUndoNotification(field, original) {
+  document.querySelector('.ai-refiner-undo')?.remove();
 
   const undo = document.createElement('div');
   undo.className = 'ai-refiner-undo';
-  undo.innerHTML = `
-    <span>Text refined</span>
-    <button class="ai-refiner-undo-btn">Undo</button>
-  `;
 
-  document.body.appendChild(undo);
+  const label = document.createElement('span');
+  label.textContent = 'Text refined';
 
-  // Add click handler for undo
-  undo.querySelector('.ai-refiner-undo-btn').addEventListener('click', () => {
-    const original = originalTexts.get(field);
-    if (original) {
-      setFieldText(field, original);
-      originalTexts.delete(field);
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'ai-refiner-undo-btn';
+  button.textContent = 'Undo';
+  button.addEventListener('click', () => {
+    if (field.isConnected && isEditable(field)) {
+      if (isValueField(field)) {
+        setFieldText(field, original);
+      } else {
+        replaceContent(field, 'insertHTML', original);
+      }
       showNotification('Reverted to original text', 'info');
     }
     undo.remove();
   });
+
+  undo.append(label, button);
+  document.body.appendChild(undo);
 
   // Show notification
   requestAnimationFrame(() => {
@@ -646,17 +637,6 @@ function showUndoNotification(field) {
     undo.classList.remove('ai-refiner-undo-show');
     setTimeout(() => undo.remove(), 300);
   }, 5000);
-}
-
-/**
- * Remove all icons from the page
- */
-function removeAllIcons() {
-  document.querySelectorAll('.ai-refiner-wrapper').forEach((el) => el.remove());
-  document.querySelectorAll('.ai-refiner-notification').forEach((el) => el.remove());
-  document.querySelectorAll('.ai-refiner-undo').forEach((el) => el.remove());
-  processedFields = new WeakSet();
-  iconElements = new WeakMap();
 }
 
 /**
@@ -673,21 +653,6 @@ function isVisible(element) {
     rect.width > 0 &&
     rect.height > 0
   );
-}
-
-/**
- * Debounce function
- */
-function debounce(func, wait) {
-  let timeout;
-  return function executedFunction(...args) {
-    const later = () => {
-      clearTimeout(timeout);
-      func(...args);
-    };
-    clearTimeout(timeout);
-    timeout = setTimeout(later, wait);
-  };
 }
 
 // Initialize when DOM is ready
