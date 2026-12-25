@@ -5,9 +5,9 @@
  * applies rate limiting, and routes messages from the popup and content scripts.
  */
 
-import { refineWithProvider, ProviderBusyError } from '../utils/api-handlers.js';
+import { refineWithProvider, ProviderBusyError, TruncatedError } from '../utils/api-handlers.js';
 import { buildSystemPrompt } from '../utils/prompt.js';
-import { getSettings } from '../utils/storage.js';
+import { apiKeysByProvider, getSettings } from '../utils/storage.js';
 
 /* -------------------------------------------------------------------------- */
 /* Rate limiting                                                              */
@@ -48,7 +48,7 @@ async function handleRefineText({ text, style, customInstructions }) {
   }
 
   const settings = await getSettings();
-  const apiKey = settings.apiKeys?.[settings.provider] || settings.apiKey;
+  const apiKey = apiKeysByProvider(settings)[settings.provider] || '';
 
   // Local OpenAI-compatible servers (Ollama, LM Studio) usually need no key.
   if (!apiKey && settings.provider !== 'custom') {
@@ -58,7 +58,7 @@ async function handleRefineText({ text, style, customInstructions }) {
   const refinedText = await refineWithProvider(settings.provider, text, {
     apiKey,
     endpoint: settings.customEndpoint,
-    model: settings.model,
+    model: settings.provider === 'custom' ? settings.customModel : settings.model,
     temperature: settings.temperature,
     maxTokens: settings.maxTokens,
     systemPrompt: buildSystemPrompt(style ?? settings.style, customInstructions ?? settings.customInstructions),
@@ -86,12 +86,16 @@ async function handleTestApiKey({ provider, apiKey, model, customEndpoint }) {
       endpoint: customEndpoint,
       model,
       temperature: 0,
-      maxTokens: 16,
+      // Reasoning models spend output tokens before answering, so a very small limit fails
+      maxTokens: 1024,
       systemPrompt: 'Reply with the word OK.',
     });
     return { success: true, message: 'API key is valid!' };
   } catch (error) {
-    // An overloaded provider still authenticated the request, so the key is fine.
+    // A cut-off or overloaded provider still authenticated the request, so the key is fine.
+    if (error instanceof TruncatedError) {
+      return { success: true, message: 'API key is valid!' };
+    }
     if (error instanceof ProviderBusyError) {
       return { success: true, message: 'API key is valid! (The provider is currently under heavy load.)' };
     }
@@ -154,6 +158,7 @@ const CONTEXT_MENU_ITEMS = [
   { id: 'refine-style-professional', title: '💼 Professional' },
   { id: 'refine-style-casual', title: '😊 Casual & Friendly' },
   { id: 'refine-style-concise', title: '✂️ Concise' },
+  { id: 'refine-style-creative', title: '🎨 Creative' },
   { id: 'refine-style-academic', title: '🎓 Academic' },
   { id: 'refine-style-persuasive', title: '🚀 Persuasive' },
 ];

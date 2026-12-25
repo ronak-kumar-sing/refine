@@ -8,9 +8,10 @@
  * and resolves with the refined text or rejects with a user-readable Error.
  */
 
-const GEMINI_DEFAULT_MODEL = 'gemini-3.8-flash';
-const GEMINI_FALLBACK_MODELS = ['gemini-3.8-flash-lite', 'gemini-3.8-pro'];
-const OPENROUTER_DEFAULT_MODEL = 'anthropic/claude-opus-5.5';
+import { defaultModel } from './models.js';
+
+const GEMINI_DEFAULT_MODEL = defaultModel('gemini');
+const GEMINI_FALLBACK_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.6-flash'];
 const RETRYABLE_STATUS = new Set([429, 503]);
 
 /** Error type for transient provider overload, so callers can treat it differently. */
@@ -18,6 +19,14 @@ export class ProviderBusyError extends Error {
   constructor(message) {
     super(message);
     this.name = 'ProviderBusyError';
+  }
+}
+
+/** The model hit its output limit, so the rewrite is incomplete and must not replace the user's text. */
+export class TruncatedError extends Error {
+  constructor() {
+    super('The rewrite was cut off before it finished. Raise Max Tokens in settings, or refine a shorter text.');
+    this.name = 'TruncatedError';
   }
 }
 
@@ -64,7 +73,9 @@ async function postJson(url, headers, body, providerName) {
   }
 
   if (response.ok) {
-    return response.json();
+    return response.json().catch((error) => {
+      throw new Error(`${providerName} did not return JSON. Check the endpoint URL.`, { cause: error });
+    });
   }
 
   const message = await readErrorMessage(response);
@@ -77,6 +88,9 @@ async function postJson(url, headers, body, providerName) {
   throw new Error(`${providerName} API error (HTTP ${response.status}): ${message}`);
 }
 
+// Text in which every double quote belongs to an ordinary pair, such as `He said "hi".`
+const PAIRED_QUOTES = /^(?:[^"]|(?<![\w.,!?])"[^"]*"(?!\w))*$/;
+
 /**
  * Strip wrapping quotes some models add even when told not to.
  */
@@ -85,7 +99,9 @@ function cleanOutput(output, originalText) {
   if (!text) {
     throw new Error('The model returned an empty response.');
   }
-  if (text.length > 1 && text.startsWith('"') && text.endsWith('"') && !originalText.trim().startsWith('"')) {
+  // The check on what is left keeps answers such as `"Yes" and "No"` intact
+  const wrapped = text.length > 1 && text.startsWith('"') && text.endsWith('"');
+  if (wrapped && !originalText.trim().startsWith('"') && PAIRED_QUOTES.test(text.slice(1, -1))) {
     text = text.slice(1, -1).trim();
   }
   return text;
@@ -107,9 +123,33 @@ function chatCompletionBody(text, { model, temperature, maxTokens, systemPrompt 
   return body;
 }
 
+/** Read an OpenAI-style chat completion. */
+function readChatCompletion(data, originalText) {
+  const choice = data.choices?.[0];
+  if (choice?.finish_reason === 'length') throw new TruncatedError();
+  if (choice?.message?.refusal) throw new Error(`The model declined: ${choice.message.refusal}`);
+  return cleanOutput(choice?.message?.content, originalText);
+}
+
 /* -------------------------------------------------------------------------- */
 /* Provider adapters                                                          */
 /* -------------------------------------------------------------------------- */
+
+function readGemini(data, originalText) {
+  const candidate = data.candidates?.[0];
+  if (candidate?.finishReason === 'MAX_TOKENS') throw new TruncatedError();
+
+  // The answer can be split over several parts; thought summaries are not part of it
+  const output = candidate?.content?.parts
+    ?.filter((part) => !part.thought)
+    .map((part) => part.text ?? '')
+    .join('');
+  const blocked = data.promptFeedback?.blockReason ?? (candidate?.finishReason !== 'STOP' && candidate?.finishReason);
+  if (!output && blocked) {
+    throw new Error(`Gemini declined to rewrite this text (${blocked}).`);
+  }
+  return cleanOutput(output, originalText);
+}
 
 /**
  * Google Gemini. Retries once on overload, then cascades through fallback models.
@@ -124,7 +164,7 @@ export async function refineWithGemini(text, options) {
   const body = {
     systemInstruction: { parts: [{ text: systemPrompt }] },
     contents: [{ role: 'user', parts: [{ text }] }],
-    generationConfig: { temperature, maxOutputTokens: maxTokens, topP: 0.95, topK: 40 },
+    generationConfig: { temperature, maxOutputTokens: maxTokens },
     safetySettings: [
       'HARM_CATEGORY_HARASSMENT',
       'HARM_CATEGORY_HATE_SPEECH',
@@ -144,7 +184,7 @@ export async function refineWithGemini(text, options) {
           body,
           'Gemini',
         );
-        return cleanOutput(data.candidates?.[0]?.content?.parts?.[0]?.text, text);
+        return readGemini(data, text);
       } catch (error) {
         if (!(error instanceof ProviderBusyError)) throw error;
         lastError = error;
@@ -159,37 +199,61 @@ export async function refineWithGemini(text, options) {
   );
 }
 
+// GPT-5 and later and the o-series reason before answering and reject `temperature`
+const OPENAI_REASONING_MODEL = /^(gpt-[5-9]|o\d)/;
+
 /** OpenAI Chat Completions. */
 export async function refineWithOpenAI(text, options) {
+  const model = options.model || defaultModel('openai');
+  const body = chatCompletionBody(text, { ...options, model, maxTokens: undefined });
+  // `max_tokens` is deprecated here, and reasoning models reject it
+  body.max_completion_tokens = options.maxTokens;
+  if (OPENAI_REASONING_MODEL.test(model)) {
+    delete body.temperature;
+    body.reasoning_effort = 'low';
+  }
+
   const data = await postJson(
     'https://api.openai.com/v1/chat/completions',
     { Authorization: `Bearer ${options.apiKey}` },
-    chatCompletionBody(text, { ...options, model: options.model || 'gpt-4o-mini' }),
+    body,
     'OpenAI',
   );
-  return cleanOutput(data.choices?.[0]?.message?.content, text);
+  return readChatCompletion(data, text);
 }
 
 /** Anthropic Messages API. */
 export async function refineWithClaude(text, options) {
-  const { apiKey, model, temperature = 0.7, maxTokens = 2048, systemPrompt } = options;
-  const data = await postJson(
-    'https://api.anthropic.com/v1/messages',
-    {
-      'x-api-key': apiKey,
-      'anthropic-version': '2023-06-01',
-      'anthropic-dangerous-direct-browser-access': 'true',
-    },
-    {
-      model: model || 'claude-3-5-sonnet-20241022',
-      max_tokens: maxTokens,
-      system: systemPrompt,
-      messages: [{ role: 'user', content: text }],
-      temperature,
-    },
-    'Anthropic',
-  );
-  return cleanOutput(data.content?.find((block) => block.type === 'text')?.text, text);
+  const { apiKey, maxTokens = 2048, systemPrompt } = options;
+  const model = options.model || defaultModel('anthropic');
+  const headers = {
+    'x-api-key': apiKey,
+    'anthropic-version': '2023-06-01',
+    'anthropic-dangerous-direct-browser-access': 'true',
+  };
+  // Current Claude models reject sampling settings, so `temperature` is not sent
+  const body = {
+    model,
+    max_tokens: maxTokens,
+    system: systemPrompt,
+    messages: [{ role: 'user', content: text }],
+    output_config: { effort: 'low' },
+  };
+  // A request the model declines is retried on the model Anthropic recommends. Haiku has no fallback.
+  if (!model.startsWith('claude-haiku')) {
+    headers['anthropic-beta'] = 'server-side-fallback-2026-07-01';
+    body.fallbacks = 'default';
+  }
+
+  const data = await postJson('https://api.anthropic.com/v1/messages', headers, body, 'Anthropic');
+  if (data.stop_reason === 'refusal') throw new Error('Claude declined to rewrite this text.');
+  if (data.stop_reason === 'max_tokens') throw new TruncatedError();
+
+  const output = data.content
+    ?.filter((block) => block.type === 'text')
+    .map((block) => block.text)
+    .join('');
+  return cleanOutput(output, text);
 }
 
 /** ExperientialLabs (OpenAI-compatible). */
@@ -198,10 +262,14 @@ export async function refineWithExperientialLabs(text, options) {
     'https://api.experientiallabs.ai/v1/chat/completions',
     { Authorization: `Bearer ${options.apiKey}` },
     // max_tokens is not sent to this endpoint (unchanged from earlier versions).
-    chatCompletionBody(text, { ...options, model: options.model || 'claude-opus-5.5', maxTokens: undefined }),
+    chatCompletionBody(text, {
+      ...options,
+      model: options.model || defaultModel('experientiallabs'),
+      maxTokens: undefined,
+    }),
     'ExperientialLabs',
   );
-  return cleanOutput(data.choices?.[0]?.message?.content, text);
+  return readChatCompletion(data, text);
 }
 
 /**
@@ -216,10 +284,10 @@ export async function refineWithOpenRouter(text, options) {
       'HTTP-Referer': 'https://github.com/ronak-kumar-sing/refine',
       'X-Title': 'AI Text Refiner',
     },
-    chatCompletionBody(text, { ...options, model: options.model || OPENROUTER_DEFAULT_MODEL }),
+    chatCompletionBody(text, { ...options, model: options.model || defaultModel('openrouter') }),
     'OpenRouter',
   );
-  return cleanOutput(data.choices?.[0]?.message?.content, text);
+  return readChatCompletion(data, text);
 }
 
 /**
@@ -237,6 +305,8 @@ export async function refineWithCustom(text, options) {
     chatCompletionBody(text, { ...options, model: options.model || 'default' }),
     'Custom endpoint',
   );
+
+  if (data.choices?.[0]?.finish_reason === 'length') throw new TruncatedError();
 
   const output =
     data.choices?.[0]?.message?.content ??

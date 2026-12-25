@@ -125,7 +125,13 @@
               </button>
             </div>
 
-            <div class="form-group">
+            <div class="form-group" id="customModelGroup" style="display: none">
+              <label for="customModel">Model name</label>
+              <input type="text" id="customModel" class="input" placeholder="llama3.2" />
+              <small class="hint">The model your server should use. Ollama and LM Studio need this.</small>
+            </div>
+
+            <div class="form-group" id="modelGroup">
               <label for="model">Model</label>
               <select id="model" class="select">
                 <!-- Options populated dynamically based on provider -->
@@ -198,7 +204,7 @@
               <label class="checkbox-label">
                 <input type="checkbox" id="enableKeyboardShortcut" checked />
                 <span class="checkmark"></span>
-                Enable keyboard shortcut (Ctrl+Shift+R)
+                Enable keyboard shortcuts (Ctrl/⌘+K and Ctrl/⌘+Shift+R)
               </label>
             </div>
             <div class="form-group checkbox-group">
@@ -271,8 +277,16 @@
           <input type="file" id="importFile" accept=".json" style="display: none" />
         </div>
         <p>
-          v1.0.0 • <a href="#" id="privacyLink">Privacy</a> •
-          <a href="https://github.com" target="_blank" id="githubLink">GitHub</a>
+          <span id="version"></span> •
+          <a
+            href="https://github.com/ronak-kumar-sing/refine/blob/main/PRIVACY.md"
+            target="_blank"
+            rel="noopener"
+            id="privacyLink"
+            >Privacy</a
+          >
+          •
+          <a href="https://github.com/ronak-kumar-sing/refine" target="_blank" rel="noopener" id="githubLink">GitHub</a>
         </p>
       </footer>
     </div>
