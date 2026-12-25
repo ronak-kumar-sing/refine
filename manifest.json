@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "AI Text Refiner",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Refine any text field with AI. Fix grammar, adjust tone, and improve clarity using Gemini, OpenAI, Claude, or your own model.",
   "author": "Ronak Kumar Singh",
   "homepage_url": "https://github.com/ronak-kumar-sing/refine",

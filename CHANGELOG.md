@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-25
+
 ### Added
 - Browser tests that load the extension into Chromium, run in CI and before a release.
 - A model name field for custom endpoints (Ollama and LM Studio need one).
