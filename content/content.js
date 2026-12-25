@@ -6,6 +6,7 @@
 // Configuration
 const ICON_SIZE = 24;
 const ICON_PADDING = 5;
+const TALL_FIELD = ICON_SIZE * 2; // above this height the button moves to the bottom corner
 const RESCAN_DELAY = 100;
 const FIELD_SELECTOR = [
   'textarea',
@@ -298,6 +299,7 @@ function position(field) {
   wrapper.style.display = 'block';
 
   const target = field.getBoundingClientRect();
+  buttons.get(field).icon.classList.toggle('ai-refiner-icon-tall', target.height > TALL_FIELD);
   const current = wrapper.getBoundingClientRect();
   // Correcting by the measured difference also works when <body> is offset or positioned
   wrapper.style.top = `${parseFloat(wrapper.style.top) + target.top - current.top}px`;
@@ -310,7 +312,7 @@ function position(field) {
 function isScrolledOutOfView(field) {
   const rect = field.getBoundingClientRect();
   const x = rect.right - ICON_PADDING - ICON_SIZE / 2;
-  const y = rect.top + rect.height / 2;
+  const y = rect.height > TALL_FIELD ? rect.bottom - ICON_SIZE / 2 : rect.top + rect.height / 2;
 
   for (let el = field.parentElement; el && el !== document.body; el = el.parentElement) {
     if (el === document.documentElement || window.getComputedStyle(el).overflow === 'visible') continue;

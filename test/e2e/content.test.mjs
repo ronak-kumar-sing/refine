@@ -100,6 +100,14 @@ describe('content script', () => {
     assert.ok(await iconFor(page, '#plain'));
   });
 
+  it('puts the button in the bottom corner of a tall field, out of the way of the text', async () => {
+    const page = await extension.openPage(server.url);
+    const field = await page.locator('#message').boundingBox();
+    const icon = await (await iconFor(page, '#message')).boundingBox();
+
+    assert.ok(icon.y > field.y + field.height / 2, `button starts at ${icon.y - field.y}px of ${field.height}px`);
+  });
+
   it('keeps the button on its field inside a scrolling container', async () => {
     const page = await extension.openPage(server.url);
 
